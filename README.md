@@ -6,7 +6,9 @@ telemetry; Phase 2 adds bounded local OCR, GSTIN checks, evidence-checked option
 text providers and immutable audit/correction workflows.
 Phase 3 adds strict JWT authentication, DNS-pinned CIMD screening, separate operator
 sessions, atomic human approval, stateless MCP and a reusable PKCE/RFC9207 OAuth
-client. Frontend, document REST routes and full CLI packaging remain later work.
+client. Phase 4 adds authenticated document/approval REST routes, bounded uploads,
+suggestion-only voice with typed audio degradation, the Typer CLI and isolated
+synthetic demos. The frontend remains Phase 5 work.
 Production requires a compatible external issuer; fixture JWTs do not prove
 production identity or deployment readiness.
 See [the trust architecture](docs/architecture.md).
@@ -28,8 +30,9 @@ See the [Vite prerequisites](https://vite.dev/guide/).
 
 Internet is needed to install dependencies and the build backend initially.
 The foundation checks require no API keys or sibling repository.
-`ffprobe` is an optional later prerequisite for consented audio uploads;
-typed transcripts will not require it.
+`ffprobe` is required for consented audio container validation; typed transcripts
+remain available without it through a typed degraded state. The local native
+checks use ffprobe 9.1 and FFmpeg-generated synthetic audio fixtures.
 
 ## Setup and scaffold checks
 
@@ -165,10 +168,12 @@ blocks totals above INR 15000.00 and arithmetic differences above INR 1.00.
 Mod-36 checks format/checksum only, not live registration. Dedup reads committed
 ledger entries within a trusted workspace; absent GSTIN permits file-hash dedup
 only. Corrections check revisions and atomically invalidate old pending tickets.
-Operator-session enforcement belongs to the future API boundary.
+Operator sessions now enforce the Phase 4 REST boundary independently of MCP JWTs.
 
-No OTP issuance, approval execution, OAuth listener, frontend or deployment is
-implemented. After Phase 2 sign-off, the next kickoff is **3.1 in a fresh chat**.
+Phase 3 implements OTP issuance, durable human approval and the OAuth client
+callback listener; Phase 4 exposes the authenticated REST/CLI workflows. Frontend
+and deployment remain later phases. After Phase 4 sign-off, continue with **5.1
+in a fresh chat**.
 
 ## Phase 3 verification
 
@@ -176,3 +181,55 @@ Run `uv run python scripts/verify.py --phase 3` for cumulative Python checks,
 wheel/resource inspection and offline signed-JWT/MCP/operator/SQLite restart smoke.
 The smoke uses temporary test-only keys, disables public networking and verifies
 exactly one ledger row after approval and replay. Frontend checks do not apply yet.
+
+## Phase 4 local CLI and isolated demos
+
+Use Python 3.12 and `uv sync --locked --group dev`. Provision private storage with
+`uv run bhashadesk init`. It creates `var/keys/{otp,state,pepper}` (0600) and the
+SQLite schema without overwriting existing keys. The CLI resolves these default
+key paths; direct ASGI launch must set the three `BH_*_FILE` settings explicitly.
+Keep the data/key directories 0700, preserve existing keys and never commit them.
+
+Configure `BH_OAUTH_WORKSPACE_IDS` as a UUID allowlist, then create an operator:
+`uv run bhashadesk operator create --username reviewer --workspace UUID`.
+The password prompt is hidden and confirmed. For automation, `--password-fd N`
+reads a protected regular file descriptor owned by the invoking user; open a
+0600 file in the calling process and pass its descriptor, never the password in
+arguments or environment variables.
+
+`uv run bhashadesk serve` validates the external issuer/audience/JWKS, configured
+URLs/hosts/origins and keys, then starts one Uvicorn worker on port 8000.
+`uv run bhashadesk oauth-check --client-id CLIENT` performs the browser/PKCE
+exchange and discards its token. Production issuer compatibility remains an
+external prerequisite.
+
+`uv run bhashadesk audit fixtures/receipts/pass.pdf --offline` uses the real local
+upload/OCR/extraction/policy pipeline. Exit codes: 0 success, 2 invalid input or
+configuration, 3 blocked/review-required audit, 4 unavailable dependencies/storage.
+`uv run bhashadesk demo --offline` runs the four real fixtures in temporary,
+isolated CLI storage and prints results/ticket IDs without approving anything.
+Those CLI run IDs are ephemeral; use authenticated HTTP demos for subsequent
+human approval.
+
+Enable `BH_DEMO_ENABLED=true` only for nonproduction HTTP demonstrations. An
+operator calls `POST /api/v1/demo/runs`, then uses `X-Demo-Run: RUN_UUID` on
+pending/approval/document/ledger requests. The server resolves the run to its
+own isolated store after validating the operator and session. Only the pending
+endpoint reveals the code; approving uses its `idempotency_key` and explicit
+`{code, confirmed: true}`. The main ledger is untouched. Two active runs per
+operator are permitted, each expiring after 30 minutes; cleanup is bounded.
+
+`uv run python scripts/fixtures.py --check` compares regeneration with committed
+PDF/PNG/JPEG/WebP bytes. The receipts are synthetic CC0 data with fixed dates and
+independent invoice numbers: PASS (1416.00), GSTIN_REQUIRED (3068.00),
+ARITHMETIC_MISMATCH (1400.00), BILL_CAP_EXCEEDED (15000.01). Native image OCR also
+retains its existing MISSING_EVIDENCE/NEEDS_REVIEW warning; demos do not bypass
+that prior safety contract. Only the digital passing receipt receives a ticket.
+
+`uv run python scripts/export_openapi.py --output artifacts/openapi.json` exports
+the real schemas. `uv run python scripts/verify.py --phase 4` runs cumulative
+lint/types/tests, wheel/resource inspection and a real loopback HTTP approval,
+demo and fresh-interpreter database-reopen smoke. ffprobe is required for audio
+container validation, optional for transcript-only use; tests generate synthetic
+container samples with FFmpeg. Live cloud ASR quality is not a mandatory offline
+claim. No frontend exists yet.

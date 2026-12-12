@@ -1,0 +1,50 @@
+{
+  "name": "bhashadesk-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=24.19.0 <25",
+    "pnpm": "11.24.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build",
+    "test:e2e": "playwright test e2e",
+    "generate:api": "openapi-typescript ../artifacts/openapi.json -o src/api/schema.d.ts",
+    "check:api": "openapi-typescript ../artifacts/openapi.json -o ../artifacts/phase-5/schema.d.ts && node --input-type=module -e \"import {readFileSync} from 'node:fs'; if (!readFileSync('src/api/schema.d.ts').equals(readFileSync('../artifacts/phase-5/schema.d.ts'))) process.exit(1)\""
+  },
+  "dependencies": {
+    "lucide-react": "1.90.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "jsdom": "31.2.0",
+    "openapi-typescript": "7.13.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

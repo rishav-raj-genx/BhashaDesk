@@ -1,0 +1,63 @@
+{
+  "provenance": "Synthetic test data; generated locally; CC0-1.0; no real vendor or person.",
+  "receipts": [
+    {
+      "currency": "INR",
+      "filename": "pass.pdf",
+      "gst": "216.00",
+      "gstin": "99AAAAA0000A1ZR",
+      "invoice_date": "2026-01-01",
+      "invoice_number": "SYN-0001",
+      "issues": [],
+      "sha256": "4d65e7eeca3b96c85730550cd95f43645b2490ddbb93f271227c8a052461c183",
+      "subtotal": "1200.00",
+      "total": "1416.00",
+      "vendor_name": "Synthetic Vendor"
+    },
+    {
+      "currency": "INR",
+      "filename": "gstin-required.png",
+      "gst": "468.00",
+      "gstin": null,
+      "invoice_date": "2026-01-01",
+      "invoice_number": "SYN-0002",
+      "issues": [
+        "GSTIN_REQUIRED"
+      ],
+      "sha256": "6b5ced8e5006388670cf5f05b10d301714ed61d7f329b6f3b06d7555c4c848ac",
+      "subtotal": "2600.00",
+      "total": "3068.00",
+      "vendor_name": "Synthetic Vendor"
+    },
+    {
+      "currency": "INR",
+      "filename": "arithmetic.jpg",
+      "gst": "216.00",
+      "gstin": "99AAAAA0000A1ZR",
+      "invoice_date": "2026-01-01",
+      "invoice_number": "SYN-0003",
+      "issues": [
+        "ARITHMETIC_MISMATCH"
+      ],
+      "sha256": "5f7084bc426ba0a8bd227633999dafe4beefb3546cd108201e77d03291d5b04a",
+      "subtotal": "1200.00",
+      "total": "1400.00",
+      "vendor_name": "Synthetic Vendor"
+    },
+    {
+      "currency": "INR",
+      "filename": "cap.webp",
+      "gst": "0.00",
+      "gstin": "99AAAAA0000A1ZR",
+      "invoice_date": "2026-01-01",
+      "invoice_number": "SYN-0004",
+      "issues": [
+        "BILL_CAP_EXCEEDED"
+      ],
+      "sha256": "67f44aa3f3a2633b1683c6d00d6a82838264cc2c8cc788d648fdb3c4d5ce7729",
+      "subtotal": "15000.01",
+      "total": "15000.01",
+      "vendor_name": "Synthetic Vendor"
+    }
+  ]
+}

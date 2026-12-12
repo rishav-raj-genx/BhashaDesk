@@ -8,6 +8,8 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -17,7 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
 from typing import Protocol, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx2
 import jwt
@@ -38,7 +40,7 @@ from bhashadesk.errors import DomainError
 from bhashadesk.mcp_gateway import PROTOCOL
 from bhashadesk.models import DocumentRecord, Principal, ResumeResult
 from bhashadesk.ocr import OcrEngine, _pdf_module
-from bhashadesk.settings import Environment, Settings
+from bhashadesk.settings import AuthMode, Environment, ProviderMode, Settings
 from bhashadesk.store import SCHEMA_VERSION, Store
 from bhashadesk.workflow import WorkflowService
 
@@ -513,12 +515,142 @@ async def phase_three_smoke(directory: Path) -> dict[str, object]:
     }
 
 
+def browser_server(root: Path, api_origin: str, console_origin: str) -> None:
+    """Private Playwright process: real services; only the approval clock is injectable."""
+    from unittest.mock import patch
+
+    import uvicorn
+
+    from bhashadesk.approvals import ApprovalService
+
+    root = root.resolve()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data = root / "data"
+    data.mkdir(mode=0o700, exist_ok=True)
+    keys = data / "keys"
+    keys.mkdir(mode=0o700, exist_ok=True)
+    for name in ("otp", "state", "pepper"):
+        key = keys / name
+        if not key.exists():
+            fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as key_stream:
+                key_stream.write(secrets.token_bytes(32))
+    workspace = UUID("00000000-0000-4000-8000-000000000099")
+    settings = Settings(
+        _env_file=None,
+        _env_prefix="BH_BROWSER_ISOLATED_",
+        env=Environment.TEST,
+        auth_mode=AuthMode.DEV_BYPASS,
+        bind_host="127.0.0.1",
+        data_dir=data,
+        public_base_url=api_origin,
+        console_base_url=console_origin,
+        allowed_hosts=("127.0.0.1",),
+        allowed_origins=(console_origin,),
+        oauth_workspace_ids=(workspace,),
+        registered_client_ids=("browser-fixture",),
+        otp_key_file=keys / "otp",
+        state_key_file=keys / "state",
+        operator_pepper_file=keys / "pepper",
+        provider_mode=ProviderMode.OFFLINE,
+        cloud_text_consent=False,
+        demo_enabled=True,
+        gemini_api_key=None,
+        groq_api_key=None,
+    )
+
+    def clock() -> float:
+        path = root / "clock-offset"
+        offset = int(path.read_text()) if path.exists() else 0
+        if not 0 <= offset <= 301:
+            raise ValueError("Invalid fixture clock")
+        return time() + offset
+
+    class BrowserApprovals(ApprovalService):
+        def __init__(self, store: Store, settings: Settings) -> None:
+            super().__init__(store, settings, clock=clock)
+
+    with patch("bhashadesk.app.ApprovalService", BrowserApprovals):
+        application = create_app(settings)
+        store: object = application.state.services.store
+        # Provisioning precedes serving, and uses the same scrypt/SQLite account implementation.
+        if not isinstance(store, Store):
+            raise RuntimeError("Browser store unavailable")
+        store.initialize()
+        credential_path = root / "credentials.json"
+        if not credential_path.exists():
+            from bhashadesk.operator_auth import OperatorAuth
+
+            username, password = "browser-" + secrets.token_hex(8), secrets.token_urlsafe(32)
+            OperatorAuth(store, settings).create_operator(username, SecretStr(password), workspace)
+            fd = os.open(credential_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"username": username, "password": password}, stream)
+        from urllib.parse import urlsplit
+
+        port = urlsplit(api_origin).port
+        if port is None or not api_origin.startswith("http://127.0.0.1:"):
+            raise ValueError("Browser listener must be loopback")
+        uvicorn.run(
+            application, host="127.0.0.1", port=port, workers=1, access_log=False, log_level="error"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase", type=int, choices=(1, 2, 3), required=True)
+    parser.add_argument("--phase", type=int, choices=(1, 2, 3, 4, 5))
+    parser.add_argument("--browser-server", action="store_true")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--api-origin")
+    parser.add_argument("--console-origin")
     arguments = parser.parse_args()
     try:
-        if arguments.phase == 1:
+        if arguments.browser_server:
+            root: object = arguments.root
+            api_origin: object = arguments.api_origin
+            console_origin: object = arguments.console_origin
+            if (
+                not isinstance(root, Path)
+                or not isinstance(api_origin, str)
+                or not isinstance(console_origin, str)
+            ):
+                raise ValueError("Browser fixture arguments required")
+            browser_server(root, api_origin, console_origin)
+            return 0
+        if arguments.phase is None:
+            raise ValueError("A phase is required")
+        if arguments.phase in (4, 5):
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "tests/test_demo_cli.py::test_real_http_restart_smoke",
+                    "-q",
+                    "--disable-socket",
+                    "--allow-unix-socket",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if (
+                result.returncode != 0
+                or not re.search(r"1 passed(?: in|$)", result.stdout)
+                or re.search(
+                    r"[1-9][0-9]* (?:skipped|xfailed|xpassed|failed|errors?)", result.stdout
+                )
+            ):
+                raise RuntimeError("Real HTTP smoke failed")
+            report = {
+                "schema_version": 1,
+                "phase": arguments.phase,
+                "real_http_demo_approval_restart": "passed",
+            }
+            output = Path(f"artifacts/phase-{arguments.phase}/http-smoke.json")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(report) + "\n")
+        elif arguments.phase == 1:
             report = smoke()
         else:
             for name in tuple(os.environ):

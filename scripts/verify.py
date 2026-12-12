@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -129,6 +130,70 @@ PHASES[3] = PhaseManifest(
     ),
 )
 
+PHASES[4] = PhaseManifest(
+    required_files=(
+        *PHASES[3].required_files,
+        "src/bhashadesk/api.py",
+        "src/bhashadesk/uploads.py",
+        "src/bhashadesk/asr.py",
+        "src/bhashadesk/cli.py",
+        "src/bhashadesk/demo.py",
+        "scripts/fixtures.py",
+        "scripts/export_openapi.py",
+        "fixtures/receipts/manifest.json",
+    ),
+    tests=(*PHASES[3].tests, "tests/test_api.py", "tests/test_asr.py", "tests/test_demo_cli.py"),
+    schema_version=1,
+    wheel_resources=(
+        *PHASES[3].wheel_resources,
+        "bhashadesk/api.py",
+        "bhashadesk/uploads.py",
+        "bhashadesk/asr.py",
+        "bhashadesk/cli.py",
+        "bhashadesk/demo.py",
+        "bhashadesk/receipts/pass.pdf",
+        "bhashadesk/receipts/gstin-required.png",
+        "bhashadesk/receipts/arithmetic.jpg",
+        "bhashadesk/receipts/cap.webp",
+        "bhashadesk/receipts/manifest.json",
+    ),
+)
+
+PHASES[5] = PhaseManifest(
+    required_files=(
+        *PHASES[4].required_files,
+        "frontend/package.json",
+        "frontend/pnpm-lock.yaml",
+        "frontend/tsconfig.json",
+        "frontend/vite.config.ts",
+        "frontend/eslint.config.js",
+        "frontend/index.html",
+        "frontend/src/vite-env.d.ts",
+        "frontend/src/main.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/styles.css",
+        "frontend/src/api/schema.d.ts",
+        "frontend/src/api/client.ts",
+        "frontend/src/i18n.ts",
+        "frontend/src/state.ts",
+        "frontend/src/components/OperatorLogin.tsx",
+        "frontend/src/components/UploadPane.tsx",
+        "frontend/src/components/AuditCard.tsx",
+        "frontend/src/components/ApprovalQueue.tsx",
+        "frontend/src/components/VoiceControls.tsx",
+        "frontend/src/hooks/useVoice.ts",
+        "frontend/src/components/DemoButton.tsx",
+        "frontend/tests/setup.ts",
+        "frontend/tests/console.test.tsx",
+        "frontend/tests/voice-approval.test.tsx",
+        "frontend/playwright.config.ts",
+        "frontend/e2e/operator.spec.ts",
+    ),
+    tests=PHASES[4].tests,
+    schema_version=1,
+    wheel_resources=PHASES[4].wheel_resources,
+)
+
 WHEEL_CHECK: Final = """
 import sys
 from pathlib import Path
@@ -138,14 +203,18 @@ from bhashadesk import __version__
 wheel = Path('artifacts/build') / f'bhashadesk-{__version__}-py3-none-any.whl'
 with ZipFile(wheel) as archive:
     for resource in sys.argv[1:]:
-        expected = (Path('src') / resource).read_bytes()
+        if resource.startswith('bhashadesk/receipts/'):
+            source = Path('fixtures') / resource.removeprefix('bhashadesk/')
+        else:
+            source = Path('src') / resource
+        expected = source.read_bytes()
         assert expected.strip() and archive.read(resource) == expected
     assert 'bhashadesk/store.py' in archive.namelist()
 """
 
 
 def commands_for(phase: int, manifest: PhaseManifest) -> tuple[tuple[str, ...], ...]:
-    return (
+    backend = (
         ("uv", "run", "ruff", "check", "src", "tests", "scripts"),
         ("uv", "run", "ruff", "format", "--check", "src", "tests", "scripts"),
         ("uv", "run", "mypy", "src", "scripts"),
@@ -163,6 +232,20 @@ def commands_for(phase: int, manifest: PhaseManifest) -> tuple[tuple[str, ...], 
         ("uv", "run", "python", "scripts/smoke.py", "--phase", str(phase)),
     )
 
+    if phase < 5:
+        return backend
+    return (
+        *backend,
+        ("uv", "run", "python", "scripts/fixtures.py", "--check"),
+        ("uv", "run", "python", "scripts/export_openapi.py", "--output", "artifacts/openapi.json"),
+        ("pnpm", "--dir", "frontend", "check:api"),
+        ("pnpm", "--dir", "frontend", "install", "--frozen-lockfile"),
+        *(
+            ("pnpm", "--dir", "frontend", script)
+            for script in ("lint", "typecheck", "test", "build", "test:e2e")
+        ),
+    )
+
 
 def run_checked(command: tuple[str, ...]) -> CommandEvidence:
     started = monotonic()
@@ -178,6 +261,7 @@ def run_checked(command: tuple[str, ...]) -> CommandEvidence:
             timeout=600,
             stdin=subprocess.DEVNULL,
             capture_output=True,
+            env={**os.environ, "PNPM_CONFIG_IGNORE_WORKSPACE": "true"},
             encoding="utf-8",
             errors="replace",
         )
@@ -204,6 +288,19 @@ def run_checked(command: tuple[str, ...]) -> CommandEvidence:
         if code == 0 and (
             not test_counts.get("passed", 0)
             or any(count for label, count in test_counts.items() if label != "passed")
+        ):
+            outcome = "required_tests_not_passed"
+    if command[:3] == ("pnpm", "--dir", "frontend") and command[-1] in {"test", "test:e2e"}:
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", output)
+        passed = (
+            re.findall(r"Tests\s+(\d+) passed", plain)
+            if command[-1] == "test"
+            else re.findall(r"(\d+) passed", plain)
+        )
+        test_counts = {"passed": int(passed[-1]) if passed else 0}
+        if code == 0 and (
+            not test_counts["passed"]
+            or re.search(r"[1-9][0-9]* (?:skipped|failed|flaky|interrupted|did not run)", plain)
         ):
             outcome = "required_tests_not_passed"
     if "scripts/smoke.py" in command and code == 0:

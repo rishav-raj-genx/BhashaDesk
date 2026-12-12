@@ -26,7 +26,9 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from bhashadesk.api import register_api
 from bhashadesk.approvals import ApprovalService
+from bhashadesk.asr import AsrService
 from bhashadesk.auth import AccessTokenVerifier, require_mcp_principal
 from bhashadesk.cimd import json_object
 from bhashadesk.errors import AuthorizationError, ConfigurationError, DomainError
@@ -51,6 +53,7 @@ class Services:
     operators: OperatorAuth
     approvals: ApprovalService
     workflow: WorkflowService
+    asr: AsrService
     ready: bool = False
 
     @classmethod
@@ -64,6 +67,7 @@ class Services:
             OperatorAuth(store, settings),
             ApprovalService(store, settings),
             WorkflowService(store, settings, ocr=ocr),
+            AsrService(settings),
         )
 
     async def start(self) -> None:
@@ -74,7 +78,7 @@ class Services:
     async def aclose(self) -> None:
         self.ready = False
         # Native workers retain ownership of their per-call client/file contexts.
-        tasks = (*self.ocr._tasks, *_GEMINI_RUNTIME._tasks, *_GROQ_RUNTIME._tasks)
+        tasks = (*self.ocr._tasks, *_GEMINI_RUNTIME._tasks, *_GROQ_RUNTIME._tasks, *self.asr._tasks)
         if tasks:
             await asyncio.gather(*(asyncio.shield(task) for task in tasks), return_exceptions=True)
         await asyncio.to_thread(self.ocr._models.clear)
@@ -336,6 +340,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.services, app.state.auth = services, services.auth
+    register_api(app, services)
     app.add_middleware(GatewayBoundary, services=services)
 
     @app.get("/.well-known/oauth-protected-resource")
